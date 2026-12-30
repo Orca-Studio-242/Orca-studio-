@@ -33,7 +33,7 @@ export default function MonitorPage() {
         </div>
       </div>
       <div className="mt-8">
-        <h2 className="text-lg font-bold mb-3">System Stats</div>
+        <h2 className="text-lg font-bold mb-3">System Stats</h2>
         <div className="grid grid-cols-3">
           <div>
             <div className="text-3xl font-bold mb-1">99.9%</div>

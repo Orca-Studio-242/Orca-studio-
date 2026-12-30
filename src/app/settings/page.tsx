@@ -30,4 +30,3 @@ export default function SettingsPage() {
   );
 }
 TS
-echo "settings written"
