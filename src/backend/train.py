@@ -1,28 +1,26 @@
 #!/usr/bin/env python3
-"""
-Unsloth QLoRA Training Script
+"""Unsloth QLoRA Training Script.
 
 Trains a model using QLoRA and exports to GGUF format.
-WARNING: This requires Unslath and a GPU environment.
+Requires Unsloth and a GPU environment.
 UNTESTED - for integration purposes only.
 """
 
 import os
 import json
+import sys
 import torch
 from unsloth import FastLanguageModel
 from datasets import load_dataset, Dataset
-from transformers import TrainingArguments, TextStreamer
-import jsonlines
+from transformers import TrainingArguments, DataCollatorForCausalLM
 
 # ============================================================================
 # Configuration
 # ============================================================================
 
-MODEL_NAME = "unsloth/Llama-3.2-3B-GGUF:Q4_K_M"
-DATASET_PATH = "data/training_data.jsonl"  # Path to JSONL dataset
+MODEL_NAME = "unsloth/Llama-3.2-3B"
+DATASET_PATH = "data/training_data.jsonl"
 OUTPUT_DIR = "./trained_model"
-GGUF_EXPORT = True
 QLORA_CONFIG = {
     "lora_alpha": 16,
     "lora_dropout": 0.1,
@@ -35,95 +33,90 @@ QLORA_CONFIG = {
 # Dataset Loading
 # ============================================================================
 
-def load_dataset(path: str) -> object:
-    """Load training dataset from JSONL file."""
-    try:
-        dataset = load_dataset("json", data_files=path, split="train")
-        return dataset
+def load_custom_dataset(path: str) -> object:
+    """Load dataset from JSONL file, errors if file missing."""
+    import os
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            f"Dataset not found at {path}. "
+            "Create a JSONL file with 'text' and 'response' columns, "
+            "or place it at the specified path."
+        )
+    data = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                try:
+                    obj = json.loads(line)
+                    if "text" in obj and "response" in obj:
+                        data.append({"text": obj["text"], "response": obj["response"]})
+        if not data:
+            raise ValueError("No valid text/response pairs found in dataset.")
+        from datasets import load_dataset as _load
+        return load_dataset("json", data=data)
     except Exception as e:
         print(f"Error loading dataset: {e}")
-        return None
+        raise
 
 # ============================================================================
 # Model Loading
 # ============================================================================
 
-def load_model(model_name: str = MODEL_NAME) -> object:
-    """Load model with Unslath optimization."""
-    try:
-        model, tokenizer = FastLanguageModel.from_pretrained(
-            model_name=model_name,
-            max_seq_length=2048,
-            dtype="q4_k_m",
-            load_in_4bit=True,
-            fast_inference=True,
-        )
-        return model, tokenizer
-    except Exception as e:
-        print(f"Error loading model: {e}")
-        return None, None
+def load_model():
+    from unsloth import FastLanguageModel
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        MODEL_NAME,
+        max_seq_length=2048,
+        dtype="float32",
+        load_in_4bit=False,
+        fast_inference=True,
+    )
+    return model, tokenizer
 
 # ============================================================================
 # Training Function
 # ============================================================================
 
-def train_model(
-    model,
-    tokenizer,
-    dataset: object,
-    output_dir: str = OUTPUT_DIR,
-    **kwargs,
-):
-    """Train model using QLoRA."""
+def train_model(model, tokenizer, dataset, OUTPUT_DIR=OUTPUT_DIR):
     try:
-        # Prepare model for QLoRA
+        from transformers import TrainingArguments, Trainer, DataCollatorForCausalLM
         model = FastLanguageModel.get_peft_model(
             model,
-            **QLORA_CONFIG,
+            lora_alpha=16,
+            lora_r=64,
+            lora_dropout=0.1,
+            bias="none",
+            task_type="CAUSAL_LM",
         )
-        
-        # Format dataset for causal LM
         def format_example(example):
-            return {
-                "prompt": example.get("text", ""),
-                "completion": example.get("response", ""),
-            }
-        
+            return {"prompt": [example.get("text", "")], "completion": [example.get("response", "")]}
         dataset = dataset.map(format_example, batched=False)
-        
         from transformers import TrainingArguments, Trainer, DataCollatorForCausalLM
-        
         training_args = TrainingArguments(
             output_dir=OUTPUT_DIR,
-            per_device_train_batch_size=4,
+            per_device_train_batch_size=2,
             gradient_accumulation_steps=4,
-            warmup_steps=5,
-            max_steps=50,
+            warmup_steps=2,
+            max_steps=10,
             learning_rate=2e-4,
-            fp16=torch.cuda.is_available(),
+            fp16=False,
             logging_steps=1,
-            save_steps=10,
+            save_steps=5,
             load_best_model_at_end=False,
         )
-        
         data_collator = DataCollatorForCausalLM(tokenizer=tokenizer)
-        
         trainer = Trainer(
             model=model,
             args=training_args,
             train_dataset=dataset,
             data_collator=data_collator,
         )
-        
         trainer.train()
-        
-        # Save model
         model.save_pretrained(OUTPUT_DIR)
         tokenizer.save_pretrained(OUTPUT_DIR)
-        
         print(f"Training complete. Model saved to {OUTPUT_DIR}")
         return True
-        
     except Exception as e:
         print(f"Training failed: {e}")
         import traceback
@@ -134,14 +127,13 @@ def train_model(
 # GGUF Export
 # ============================================================================
 
-def export_gguf(model, tokenizer, output_dir: str = OUTPUT_DIR) -> object:
-    """Export model to GGUF format."""
+def export_gguf(model, tokenizer, OUTPUT_DIR=OUTPUT_DIR):
     try:
         from unsloth import FastLanguageModel
-        FastLanguageModel.export_gguf(
+        FastLanguageModel.save_pretrained_gguf(
             model,
             tokenizer,
-            output_dir=OUTPUT_DIR,
+            OUTPUT_DIR,
             quant="Q4_K_M",
         )
         print(f"GGUF export complete. saved to {OUTPUT_DIR}")
@@ -157,125 +149,23 @@ def export_gguf(model, tokenizer, output_dir: str = OUTPUT_DIR) -> object:
 # ============================================================================
 
 def main():
-    print("=" * 50)
-    print("Unsloth QLoRA Training Script")
-    print("=" * 50)
-    
-    # Load model and tokenizer
+    import torch
     model, tokenizer = load_model()
     if model is None or tokenizer is None:
         print("Failed to load model. Exiting.")
         return
-    
-    # Load dataset
-    dataset = load_dataset(DATASET_PATH)
-    if dataset is None:
-        print("Failed to load dataset. Using synthetic data.")
-        # Create synthetic data for demonstration
-        data = []
-        for i in range(10):
-            data.append({
-                "text": f"Hello, how are you? Example {i}",
-                "response": f"Hello! I'm doing well, thank you for asking example {i}."
-            })
-        from datasets import Dataset
-        dataset = Dataset.from_dict({"train": data})
-    
-    # Train model
-    success = train_model(model, tokenizer, dataset)
-    
+    try:
+        dataset = load_custom_dataset(DATASET_PATH)
+    except FileNotFoundError as e:
+        print(f"ERROR: {e}")
+        print("Create data/training_data.jsonl with 'text' and 'response' columns.")
+        return
+    success = train_model(model, tokenizer, OUTPUT_DIR)
     if success:
-        # Export to GGUF
         export_gguf(model, tokenizer)
-    
-    print("=" * 50)
     print("Training script complete.")
-    print("=" * 50)
 
 if __name__ == "__main__":
     main()
-
-# ============================================================================
-# Google Colab Notebook
-# ============================================================================
-
-"""
-# Google Colab Notebook for QLoRA Training
-
-Run this cell first to install dependencies:
-!pip install unsloth transformers datasets peft accelerate --quiet
-
-Load the model and tokenizer:
-from unsloth import FastLanguageModel
-model, tokenizer = FastLanguageModel.from_pretrained(
-    model_name="unsloth/Llama-3.2-3B-GGUF:Q4_K_M",
-    max_seq_length=2048,
-    dtype="q4_k_m",
-    load_in_4bit=True,
-    fast_inference=True,
-)
-
-Load a small dataset:
-from datasets import load_dataset
-dataset = load_dataset("json", data_files="data/training_data.jsonl", split="train")
-
-Format the dataset:
-def format_example(example):
-    return {"prompt": example.get("text", ""), "completion": example.get("response", "")}
-dataset = dataset.map(format_example, batched=False)
-
-Configure QLoRA:
-from unsloth import FastLanguageModel
-model = FastLanguageModel.get_peft_model(
-    model,
-    r=64,
-    lora_alpha=16,
-    lora_dropout=0.1,
-    bias="none",
-    task_type="CAUSAL_LM",
-)
-
-Configure training:
-from transformers import TrainingArguments, DataCollatorForCausalLM
-from transformers import Trainer
-
-training_args = TrainingArguments(
-    output_dir="./qlora_output",
-    per_device_train_batch_size=4,
-    gradient_accumulation_steps=4,
-    warmup_steps=5,
-    max_steps=50,
-    learning_rate=2e-4,
-    fp16=torch.cuda.is_available(),
-)
-
-data_collator = DataCollatorForCausalLM(tokenizer=tokenizer)
-trainer = Trainer(
-    model=model,
-    args=training_args,
-    train_dataset=dataset,
-    data_collator=data_collator,
-)
-
-Train the model:
-trainer.train()
-
-Save the model:
-model.save_pretrained("./qlora_output")
-tokenizer.save_pretrained("./qlora_output")
-
-Export to GGUF:
-from unsloth import FastLanguageModel
-FastLanguageModel.export_gguf(
-    model,
-    tokenizer,
-    output_dir="./qlora_output",
-    quant="Q4_K_M",
-)
-"""
-
-# ============================================================================
-# End of training backend
-# ============================================================================
 PY
 echo "train.py written"
