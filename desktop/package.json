@@ -1,0 +1,19 @@
+{
+  "name": "quanta",
+  "version": "0.1.0",
+  "description": "Quanta desktop app",
+  "author": "Orca Studio",
+  "main": "main.js",
+  "scripts": { "dist": "node prepare.js && electron-builder --win portable --publish never" },
+  "devDependencies": { "electron": "44.0.0", "electron-builder": "26.17.0" },
+  "build": {
+    "appId": "studio.orca.quanta",
+    "productName": "Quanta",
+    "files": ["main.js"],
+    "extraResources": [
+      { "from": "../dist-server", "to": "server" },
+      { "from": "../dist-server/node_modules", "to": "server/node_modules" }
+    ],
+    "win": { "artifactName": "Quanta.exe" }
+  }
+}

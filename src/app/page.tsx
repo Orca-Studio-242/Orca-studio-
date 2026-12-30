@@ -9,7 +9,7 @@ export default function Home() {
         href="/chat"
         className="px-6 py-3 rounded-md bg-accent text-on-accent font-semibold"
       >
-        Download Quanta
+        Start chatting
       </a>
     </main>
   );
