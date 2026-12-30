@@ -1,0 +1,1 @@
+unsloth torch transformers datasets peft accelerate pyyaml psutil tqdm
