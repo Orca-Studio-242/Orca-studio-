@@ -1,16 +1,14 @@
-import { drizzle } from "drizzle-orm/better-sqlite3"
-import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/libsql"
+import { createClient } from "@libsql/client"
 import * as schema from "./schema"
 import path from "path"
 
 const dbPath = path.join(process.cwd(), "quanta.db")
-const sqlite = new Database(dbPath)
-sqlite.pragma("journal_mode = WAL")
-sqlite.pragma("foreign_keys = ON")
+const client = createClient({ url: `file:${dbPath}` })
 
-export const db = drizzle(sqlite, { schema })
+export const db = drizzle(client, { schema })
 
-// Auto-create tables if they don't exist
+// Auto-create tables
 const createTables = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -87,5 +85,5 @@ CREATE TABLE IF NOT EXISTS exports (
 );
 `
 
-sqlite.exec(createTables)
+client.executeMultiple(createTables).catch((e) => console.error("DB init error:", e))
 console.log("✅ Database initialized at", dbPath)
