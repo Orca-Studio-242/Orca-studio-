@@ -52,5 +52,3 @@ export default function MonitorPage() {
     </div>
   );
 }
-TS
-echo "monitor written"

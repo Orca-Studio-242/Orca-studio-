@@ -29,4 +29,3 @@ export default function SettingsPage() {
     </div>
   );
 }
-TS
