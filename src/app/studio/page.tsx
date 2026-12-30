@@ -67,5 +67,3 @@ export default function StudioPage() {
     </div>
   );
 }
-TS
-echo "studio updated"
